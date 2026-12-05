@@ -1,0 +1,18 @@
+[Unit]
+Description=Limit all NVIDIA GPUs to 200 W
+Documentation=man:nvidia-smi(1)
+# The NVIDIA driver must be up before -pl can be applied.
+Wants=nvidia-persistenced.service
+After=nvidia-persistenced.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# -pl needs root. With no -i, the limit is applied to every GPU (both 3080s).
+ExecStart=/usr/bin/nvidia-smi -pl 200
+# Log the resulting limits; ignore failure so a missing GPU can't fail the unit.
+ExecStartPost=-/usr/bin/nvidia-smi --query-gpu=index,name,power.limit --format=csv
+SyslogIdentifier=my-gpu-powercap
+
+[Install]
+WantedBy=multi-user.target

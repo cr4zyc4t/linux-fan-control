@@ -272,8 +272,15 @@ while true; do
     max_temp=0
 
     while read -r temp; do
-        if [[ "$temp" =~ ^[0-9]+$ ]] && (( temp > max_temp )); then
-            max_temp="$temp"
+        # Newer nvidia-smi versions report fractional temps (e.g. 35.12).
+        # Accept integers and decimals, rounded to whole °C for the integer
+        # curve math below. Rejecting decimals made every reading invalid and
+        # pinned the fans at the 100% fail-safe duty forever.
+        if [[ "$temp" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+            printf -v temp_int '%.0f' "$temp"
+            if (( temp_int > max_temp )); then
+                max_temp="$temp_int"
+            fi
         fi
     done <<< "$temps"
 
