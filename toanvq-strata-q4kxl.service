@@ -1,0 +1,30 @@
+# Strata on both GPUs: Qwen3.8-Flash-Next UD-Q4_K_XL.
+# Controlled with ./service.sh q4 (start|stop|status|...). It needs both
+# GPUs and port 8888, so nothing else may run at the same time. service.sh
+# stops toanvq-strata-iq3s.service (and the comfy service, if present) first.
+# Install: sudo cp this file /etc/systemd/system/ && sudo systemctl daemon-reload
+[Unit]
+Description=Strata Qwen3.8-Flash-Next UD-Q4_K_XL (both GPUs, port 8888)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=toanvq
+# The script execs the server, so the main process is the server itself.
+ExecStart=/mnt/data/Strata/run-unsloth-ud-q4_k_xl.sh
+WorkingDirectory=/mnt/data/Strata
+# Keep the journal live for `journalctl -u ... -f` in service.sh.
+Environment=PYTHONUNBUFFERED=1
+# Pinned memory for the engine, as the other Strata systemd runs use.
+LimitMEMLOCK=infinity
+# SIGTERM goes to the server only. It drains requests, then writes STOP and
+# QUIT to the engine in its own order (docs/CLOSING.md). Worst case is a
+# 30 s drain plus a 20 s engine wait, so give the stop room to finish.
+KillMode=mixed
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
