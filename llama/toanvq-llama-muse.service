@@ -1,0 +1,36 @@
+# Muse-Glimmer-1.5-30B (Q4_K_XL) + DFlash-2 drafter, port 8889.
+# Entrypoint: run-muse-glimmer.sh (one line execing run-muse-glimmer-ts.sh),
+# so the main process is llama-server itself. To switch script, edit that one
+# line, then `systemctl restart` -- no daemon-reload needed. daemon-reload
+# below is only for this one-time ExecStart switch.
+# Install: sudo cp toanvq-llama-muse.service /etc/systemd/system/ && sudo systemctl daemon-reload
+[Unit]
+Description=Muse-Glimmer-1.5-30B UD-Q4_K_XL + DFlash-2 (run-muse-glimmer.sh -> run-muse-glimmer-ts.sh, port 8889)
+After=network-online.target
+Wants=network-online.target
+Wants=nvidia-persistenced.service
+After=nvidia-persistenced.service
+
+[Service]
+Type=exec
+User=toanvq
+WorkingDirectory=/home/toanvq/llama/scripts
+ExecStart=/home/toanvq/llama/scripts/run-muse-glimmer.sh --api-key YOUR_API_KEY
+
+Environment=HOST=0.0.0.0
+Environment=PORT=8889
+Environment=PATH=/home/toanvq/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Large context + many client connections.
+LimitNOFILE=65536
+LimitMEMLOCK=infinity
+SyslogIdentifier=toanvq-llama-muse
+
+Restart=on-failure
+RestartSec=10
+# Big-context loads/shutdowns need room to finish.
+TimeoutStopSec=90
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
