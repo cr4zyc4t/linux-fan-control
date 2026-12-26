@@ -54,19 +54,23 @@ CPU_FAN_FULL_RPM=2040
 INTAKE_MAX_PWM=255
 
 # SYS_FAN1 / rear case fan (pwm2, tach fan2)
-# Only starts once target duty reaches REAR_MIN_ACTIVE_PERCENT; below that
-# it is forced to 0% (fully stopped). See min_active_pct() below.
+# Uses hysteresis to avoid rapid cycling near the threshold: starts once
+# target duty >= REAR_START_PERCENT and stays active until <= REAR_STOP_PERCENT
+# (then forced to 0%). See apply_hysteresis() below.
 REAR_MAX_PWM=200
-REAR_MIN_ACTIVE_PERCENT=55
+REAR_STOP_PERCENT=50
+REAR_START_PERCENT=57
 
 # SYS_FAN4 / second GPU support fan (IT8792E chip: pwm3, tach fan3)
 # NOTE: this fan has a fan-stop dead zone. It only starts reliably at ~40%
-# duty, stops completely at ~20%, and 20-40% makes it unstable. To avoid
-# that band entirely, its duty is forced to either 0% (fully stopped) or
-# >= SUPPORT_MIN_ACTIVE_PERCENT; see min_active_pct() below. SUPPORT=0%(0rpm)
-# in the log is therefore intentional, not a failed PWM write.
+# duty, stops completely at ~20%, and 20-40% makes it unstable. Uses
+# hysteresis: starts once target duty >= SUPPORT_START_PERCENT and stays
+# active until <= SUPPORT_STOP_PERCENT (then forced to 0%); see
+# apply_hysteresis() below. SUPPORT=0%(0rpm) in the log is therefore
+# intentional, not a failed PWM write.
 SUPPORT_MAX_PWM=255
-SUPPORT_MIN_ACTIVE_PERCENT=45
+SUPPORT_STOP_PERCENT=42
+SUPPORT_START_PERCENT=50
 
 # Gigabyte X570 AORUS ULTRA (SIV 0x4008090B), frankcrawford it87 fork.
 # Mapping verified against "Sensors configs/Gigabyte/configs/
@@ -209,14 +213,26 @@ pct_to_pwm() {
     echo $(( percent * max_pwm / 100 ))
 }
 
-# Snap any duty below <min_pct> to 0% (full stop), so fans with a fan-stop
-# dead zone or minimum activation threshold are only ever 0% or >= <min_pct>.
-min_active_pct() {
-    local pct="$1" min_pct="$2"
-    if (( pct < min_pct )); then
-        echo 0
+# Apply start/stop hysteresis to a fan's duty PERCENT, updating <active_var>
+# (0 or 1) and <out_pct_var> in place:
+#   - stopped -> starts when pct >= start_pct
+#   - running -> stops  when pct <= stop_pct
+apply_hysteresis() {
+    local pct="$1" start_pct="$2" stop_pct="$3"
+    local -n active_ref="$4" out_pct_ref="$5"
+    if (( active_ref == 0 )); then
+        if (( pct >= start_pct )); then
+            active_ref=1
+        fi
     else
-        echo "$pct"
+        if (( pct <= stop_pct )); then
+            active_ref=0
+        fi
+    fi
+    if (( active_ref == 1 )); then
+        out_pct_ref="$pct"
+    else
+        out_pct_ref=0
     fi
 }
 
@@ -232,6 +248,7 @@ echo "Using $HWMON_DIR ($(cat "$HWMON_DIR/name"))"
 echo "Using $HWMON_DIR_8792 ($(cat "$HWMON_DIR_8792/name"))"
 echo "PWM: $INTAKE_PWM_PATH (SYS_FAN2/GPU intake) + $REAR_PWM_PATH (SYS_FAN1/rear fan) + $SUPPORT_PWM_PATH (SYS_FAN4/GPU support fan)"
 echo "Max PWM (100%): intake=$INTAKE_MAX_PWM rear=$REAR_MAX_PWM support=$SUPPORT_MAX_PWM (of 255)"
+echo "Hysteresis (stop-start %): rear=${REAR_STOP_PERCENT}-${REAR_START_PERCENT}% support=${SUPPORT_STOP_PERCENT}-${SUPPORT_START_PERCENT}%"
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "DRY RUN: curve is calculated and logged only, fans stay under BIOS control"
 else
@@ -245,6 +262,10 @@ if [ "$DRY_RUN" -eq 0 ]; then
     echo 1 > "$SUPPORT_PWM_ENABLE_PATH"
 fi
 
+# Hysteresis active state (0 = stopped, 1 = running).
+rear_active=0
+support_active=0
+
 while true; do
     # Get temperatures from all NVIDIA GPUs.
     temps=$(nvidia-smi --query-gpu=temperature.gpu \
@@ -257,6 +278,8 @@ while true; do
 
     # Fail safe if nvidia-smi fails.
     if [ -z "$temps" ]; then
+        rear_active=1
+        support_active=1
         write_pwm "$(pct_to_pwm 100 "$INTAKE_MAX_PWM")" "$INTAKE_PWM_PATH"
         write_pwm "$(pct_to_pwm 100 "$REAR_MAX_PWM")" "$REAR_PWM_PATH"
         write_pwm "$(pct_to_pwm 100 "$SUPPORT_MAX_PWM")" "$SUPPORT_PWM_PATH"
@@ -283,6 +306,8 @@ while true; do
 
     # Fail safe if no valid temperature was found.
     if (( max_temp == 0 )); then
+        rear_active=1
+        support_active=1
         write_pwm "$(pct_to_pwm 100 "$INTAKE_MAX_PWM")" "$INTAKE_PWM_PATH"
         write_pwm "$(pct_to_pwm 100 "$REAR_MAX_PWM")" "$REAR_PWM_PATH"
         write_pwm "$(pct_to_pwm 100 "$SUPPORT_MAX_PWM")" "$SUPPORT_PWM_PATH"
@@ -313,17 +338,19 @@ while true; do
 
     write_pwm "$(pct_to_pwm "$gpu_pct" "$INTAKE_MAX_PWM")" "$INTAKE_PWM_PATH"
 
-    # GPU support fan (SYS_FAN4) = same GPU curve as the intake fan, but
-    # with its dead zone removed: 0% below the threshold, >= 45% above it.
-    support_duty_pct=$(min_active_pct "$gpu_pct" "$SUPPORT_MIN_ACTIVE_PERCENT")
+    # GPU support fan (SYS_FAN4) = same GPU curve as the intake fan, with
+    # stop/start hysteresis (42-50%) to stay out of its dead zone.
+    apply_hysteresis "$gpu_pct" "$SUPPORT_START_PERCENT" "$SUPPORT_STOP_PERCENT" \
+        support_active support_duty_pct
     write_pwm "$(pct_to_pwm "$support_duty_pct" "$SUPPORT_MAX_PWM")" "$SUPPORT_PWM_PATH"
 
-    # Rear fan (SYS_FAN1) = max(CPU %, GPU %), only active at >= 55% (0% below).
+    # Rear fan (SYS_FAN1) = max(CPU %, GPU %), with stop/start hysteresis (50-57%).
     rear_pct="$gpu_pct"
     if (( cpu_pct > rear_pct )); then
         rear_pct="$cpu_pct"
     fi
-    rear_duty_pct=$(min_active_pct "$rear_pct" "$REAR_MIN_ACTIVE_PERCENT")
+    apply_hysteresis "$rear_pct" "$REAR_START_PERCENT" "$REAR_STOP_PERCENT" \
+        rear_active rear_duty_pct
 
     write_pwm "$(pct_to_pwm "$rear_duty_pct" "$REAR_MAX_PWM")" "$REAR_PWM_PATH"
 
