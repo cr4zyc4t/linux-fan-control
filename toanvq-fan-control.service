@@ -1,6 +1,6 @@
 [Unit]
 Description=X570 AORUS fan control (GPU/CPU fan curve via it87 hwmon)
-Documentation=file:/home/toanvq/scripts/x570_aorus_fan_control.sh
+Documentation=file:/home/toanvq/projects/scripts/x570_aorus_fan_control.sh
 # it87 must be loaded (with mmio=1) before hwmon devices can be found.
 Wants=systemd-modules-load.service
 After=systemd-modules-load.service
@@ -9,7 +9,7 @@ After=systemd-modules-load.service
 Type=simple
 # Needs root for /sys/class/hwmon/.../pwm*_enable and pwm* writes.
 User=root
-ExecStart=/home/toanvq/scripts/x570_aorus_fan_control.sh
+ExecStart=/home/toanvq/projects/scripts/x570_aorus_fan_control.sh
 # SIGTERM runs the script's EXIT trap, handing SYS_FAN1/2/4 back to BIOS.
 KillSignal=SIGTERM
 # Re-init from scratch if hwmon is missing or a pwm write is lost (EBUSY).

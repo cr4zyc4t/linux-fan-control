@@ -71,18 +71,13 @@ SUPPORT_MIN_ACTIVE_PERCENT=45
 # PRO WIFI / ULTRA), physical wiring confirmed by the user 2026-11-28:
 #   rear fan -> SYS_FAN1, GPU intake -> SYS_FAN2, GPU support -> SYS_FAN4.
 #
-# Driver provenance (for OS reinstalls) - DKMS version installed on this
-# box was "it87/v2.0-6-gbd7a566.20261002":
+# Driver provenance (for OS reinstalls) - frankcrawford it87 fork (master HEAD):
 #
 #   repo    : https://github.com/frankcrawford/it87.git
-#   commit  : bd7a566c8a60fe0308d67e26761e16260368191a
-#             ("Merge pull request #140 from TsunamiMommy/fix-bridge",
-#             2026-10-02, `git describe`: v2.0-6-gbd7a566)
 #   install : git clone https://github.com/frankcrawford/it87.git
-#             cd it87 && git checkout bd7a566c8a60fe0308d67e26761e16260368191a
-#             sudo ./dkms-install.sh          # needs dkms + kernel headers
-#   runtime : /etc/modprobe.d/it87.conf       -> "options it87 mmio=1"
-#             /etc/modules-load.d/it87.conf   -> "it87" (load at boot)
+#             cd it87 && sudo ./dkms-install.sh  # needs dkms + kernel headers
+#   runtime : /etc/modprobe.d/it87.conf          -> "options it87 mmio=1"
+#             /etc/modules-load.d/it87.conf      -> "it87" (load at boot)
 #   verify  : dkms status | grep it87
 #             sensors should show "it8688_4008090b" once mmio works
 #
