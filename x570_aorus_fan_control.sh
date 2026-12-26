@@ -54,13 +54,16 @@ CPU_FAN_FULL_RPM=2040
 INTAKE_MAX_PWM=255
 
 # SYS_FAN1 / rear case fan (pwm2, tach fan2)
+# Only starts once target duty reaches REAR_MIN_ACTIVE_PERCENT; below that
+# it is forced to 0% (fully stopped). See min_active_pct() below.
 REAR_MAX_PWM=200
+REAR_MIN_ACTIVE_PERCENT=55
 
 # SYS_FAN4 / second GPU support fan (IT8792E chip: pwm3, tach fan3)
 # NOTE: this fan has a fan-stop dead zone. It only starts reliably at ~40%
 # duty, stops completely at ~20%, and 20-40% makes it unstable. To avoid
 # that band entirely, its duty is forced to either 0% (fully stopped) or
-# >= SUPPORT_MIN_ACTIVE_PERCENT; see support_pct() below. SUPPORT=0%(0rpm)
+# >= SUPPORT_MIN_ACTIVE_PERCENT; see min_active_pct() below. SUPPORT=0%(0rpm)
 # in the log is therefore intentional, not a failed PWM write.
 SUPPORT_MAX_PWM=255
 SUPPORT_MIN_ACTIVE_PERCENT=45
@@ -206,12 +209,11 @@ pct_to_pwm() {
     echo $(( percent * max_pwm / 100 ))
 }
 
-# GPU support fan (SYS_FAN4) has a fan-stop dead zone: it only starts at
-# ~40%, fully stops at ~20%, and 20-40% is unstable. Snap any duty below
-# the threshold to a full stop so it is only ever 0% or >= 45%.
-support_pct() {
-    local pct="$1"
-    if (( pct < SUPPORT_MIN_ACTIVE_PERCENT )); then
+# Snap any duty below <min_pct> to 0% (full stop), so fans with a fan-stop
+# dead zone or minimum activation threshold are only ever 0% or >= <min_pct>.
+min_active_pct() {
+    local pct="$1" min_pct="$2"
+    if (( pct < min_pct )); then
         echo 0
     else
         echo "$pct"
@@ -313,23 +315,24 @@ while true; do
 
     # GPU support fan (SYS_FAN4) = same GPU curve as the intake fan, but
     # with its dead zone removed: 0% below the threshold, >= 45% above it.
-    support_duty_pct=$(support_pct "$gpu_pct")
+    support_duty_pct=$(min_active_pct "$gpu_pct" "$SUPPORT_MIN_ACTIVE_PERCENT")
     write_pwm "$(pct_to_pwm "$support_duty_pct" "$SUPPORT_MAX_PWM")" "$SUPPORT_PWM_PATH"
 
-    # Rear fan (SYS_FAN1) = max(CPU %, GPU %).
+    # Rear fan (SYS_FAN1) = max(CPU %, GPU %), only active at >= 55% (0% below).
     rear_pct="$gpu_pct"
     if (( cpu_pct > rear_pct )); then
         rear_pct="$cpu_pct"
     fi
+    rear_duty_pct=$(min_active_pct "$rear_pct" "$REAR_MIN_ACTIVE_PERCENT")
 
-    write_pwm "$(pct_to_pwm "$rear_pct" "$REAR_MAX_PWM")" "$REAR_PWM_PATH"
+    write_pwm "$(pct_to_pwm "$rear_duty_pct" "$REAR_MAX_PWM")" "$REAR_PWM_PATH"
 
     # Log with tachometers: pwmN sysfs is stale on this chip, so fan
     # RPM is the only proof the writes above actually reached the fan.
     intake_rpm=$(cat "$INTAKE_RPM_PATH" 2>/dev/null)
     rear_rpm=$(cat "$REAR_RPM_PATH" 2>/dev/null)
     support_rpm=$(cat "$SUPPORT_RPM_PATH" 2>/dev/null)
-    echo "$(date '+%Y-%m-%d %H:%M:%S') GPU=${max_temp}°C INTAKE=${gpu_pct}%(${intake_rpm}rpm) CPU=${cpu_rpm}rpm/${cpu_pct}% REAR=${rear_pct}%(${rear_rpm}rpm) SUPPORT=${support_duty_pct}%(${support_rpm}rpm)"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') GPU=${max_temp}°C INTAKE=${gpu_pct}%(${intake_rpm}rpm) CPU=${cpu_rpm}rpm/${cpu_pct}% REAR=${rear_duty_pct}%(${rear_rpm}rpm) SUPPORT=${support_duty_pct}%(${support_rpm}rpm)"
 
     sleep "$INTERVAL"
 done
