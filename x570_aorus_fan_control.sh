@@ -58,8 +58,8 @@ INTAKE_MAX_PWM=255
 # target duty >= REAR_START_PERCENT and stays active until <= REAR_STOP_PERCENT
 # (then forced to 0%). See apply_hysteresis() below.
 REAR_MAX_PWM=200
-REAR_STOP_PERCENT=50
-REAR_START_PERCENT=57
+REAR_STOP_PERCENT=44
+REAR_START_PERCENT=50
 
 # SYS_FAN4 / second GPU support fan (IT8792E chip: pwm3, tach fan3)
 # NOTE: this fan has a fan-stop dead zone. It only starts reliably at ~40%
@@ -70,7 +70,7 @@ REAR_START_PERCENT=57
 # intentional, not a failed PWM write.
 SUPPORT_MAX_PWM=255
 SUPPORT_STOP_PERCENT=42
-SUPPORT_START_PERCENT=50
+SUPPORT_START_PERCENT=48
 
 # Gigabyte X570 AORUS ULTRA (SIV 0x4008090B), frankcrawford it87 fork.
 # Mapping verified against "Sensors configs/Gigabyte/configs/
@@ -96,7 +96,7 @@ SUPPORT_START_PERCENT=50
 #                              runs the SmartFan curve but the duty register
 #                              is NOT updated in auto mode, so CPU duty is
 #                              estimated from the tachometer instead.
-#     fan2/pwm2 = SYS_FAN1   -> rear case fan (max(CPU %, GPU %))
+#     fan2/pwm2 = SYS_FAN1   -> rear case fan (max(CPU % - 5, GPU %))
 #     fan3/pwm3 = SYS_FAN2   -> GPU intake fan (follows GPU temp)
 #     fan4/pwm4 = PCH_FAN    -> left to BIOS (X570 chipset fan header,
 #                              combo with SYS_FAN3; nothing of ours there)
@@ -143,7 +143,7 @@ fi
 # so CPU duty % is estimated as fan RPM vs its measured 100% maximum.
 CPU_FAN_RPM_PATH="$HWMON_DIR/fan1_input"
 
-# pwm2 = SYS_FAN1 rear case fan, follows max(CPU %, GPU %).
+# pwm2 = SYS_FAN1 rear case fan, follows max(CPU % - 5, GPU %).
 REAR_PWM_PATH="$HWMON_DIR/pwm2"
 REAR_PWM_ENABLE_PATH="$HWMON_DIR/pwm2_enable"
 REAR_RPM_PATH="$HWMON_DIR/fan2_input"
@@ -344,10 +344,15 @@ while true; do
         support_active support_duty_pct
     write_pwm "$(pct_to_pwm "$support_duty_pct" "$SUPPORT_MAX_PWM")" "$SUPPORT_PWM_PATH"
 
-    # Rear fan (SYS_FAN1) = max(CPU %, GPU %), with stop/start hysteresis (50-57%).
+    # Rear fan (SYS_FAN1) = max(CPU % - 5, GPU %), with stop/start hysteresis
+    # (47-55%). Clamp the adjusted CPU duty at 0%.
+    cpu_rear_pct=$(( cpu_pct - 5 ))
+    if (( cpu_rear_pct < 0 )); then
+        cpu_rear_pct=0
+    fi
     rear_pct="$gpu_pct"
-    if (( cpu_pct > rear_pct )); then
-        rear_pct="$cpu_pct"
+    if (( cpu_rear_pct > rear_pct )); then
+        rear_pct="$cpu_rear_pct"
     fi
     apply_hysteresis "$rear_pct" "$REAR_START_PERCENT" "$REAR_STOP_PERCENT" \
         rear_active rear_duty_pct
